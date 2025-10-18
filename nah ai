@@ -1,0 +1,580 @@
+-- ╔═══════════════════════════════════════════════════════════╗
+-- ║     TSB ADVANCED AUTO COMBO SYSTEM - DELTA OPTIMIZED      ║
+-- ║              Professional Grade Combat Script              ║
+-- ╚═══════════════════════════════════════════════════════════╝
+
+local HttpService = game:GetService("HttpService")
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+
+-- ═══════════════════════════════════════════════════════════
+--                    CORE SYSTEM VARIABLES
+-- ═══════════════════════════════════════════════════════════
+
+local Player = Players.LocalPlayer
+local Character = Player.Character or Player.CharacterAdded:Wait()
+local Humanoid = Character:WaitForChild("Humanoid")
+local HumanoidRootPart = Character:WaitForChild("HumanoidRootPart")
+local Camera = workspace.CurrentCamera
+
+-- State Management
+local SystemState = {
+    Active = false,
+    Paused = false,
+    CurrentCombo = nil,
+    CurrentMoveIndex = 0,
+    LoopEnabled = false,
+    TargetingEnabled = false,
+    PredictionEnabled = true,
+    AntiStunEnabled = true,
+    SafeModeEnabled = false,
+    DebugMode = false,
+    LastExecutionTime = 0,
+    TotalCombosExecuted = 0,
+    SuccessfulHits = 0,
+    MissedHits = 0
+}
+
+-- Target Management
+local TargetSystem = {
+    Current = nil,
+    List = {},
+    Priority = "Nearest",
+    MaxRange = 50,
+    MinHealth = 10,
+    IgnoreList = {},
+    PredictionMultiplier = 1.2
+}
+
+-- Performance Monitoring
+local PerformanceMetrics = {
+    FPS = 0,
+    Ping = 0,
+    FrameTime = 0,
+    LastUpdate = tick()
+}
+
+-- ═══════════════════════════════════════════════════════════
+--                    ADVANCED COMBO PRESETS
+-- ═══════════════════════════════════════════════════════════
+
+local ComboDatabase = {
+    ["Beginner Assault"] = {
+        difficulty = "Easy",
+        description = "Basic combo for learning",
+        cooldown = 2,
+        moves = {
+            {key = "Q", delay = 0.12, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "Q", delay = 0.12, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "Q", delay = 0.12, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "E", delay = 0.35, name = "Shove", damage = 8, knockback = true},
+        }
+    },
+    ["Speed Blitz"] = {
+        difficulty = "Medium",
+        description = "Fast-paced aggressive combo",
+        cooldown = 3,
+        moves = {
+            {key = "One", delay = 0.15, name = "Consecutive Punches", damage = 25, multiHit = true},
+            {key = "Q", delay = 0.1, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "Q", delay = 0.1, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "Two", delay = 0.28, name = "Uppercut", damage = 20, launcher = true},
+            {key = "E", delay = 0.35, name = "Aerial Shove", damage = 10, aerial = true},
+        }
+    },
+    ["Ultimate Devastation"] = {
+        difficulty = "Hard",
+        description = "Maximum damage ultimate combo",
+        cooldown = 5,
+        moves = {
+            {key = "Q", delay = 0.12, name = "Setup Punch", damage = 5, prediction = true},
+            {key = "One", delay = 0.18, name = "Consecutive Punches", damage = 25, multiHit = true},
+            {key = "Two", delay = 0.3, name = "Uppercut", damage = 20, launcher = true},
+            {key = "Three", delay = 0.4, name = "Hunter's Grasp", damage = 30, grab = true},
+            {key = "Four", delay = 0.45, name = "Death Counter", damage = 50, finisher = true},
+        }
+    },
+    ["Hero's Justice"] = {
+        difficulty = "Expert",
+        description = "Hero moveset complete combo",
+        cooldown = 4,
+        moves = {
+            {key = "One", delay = 0.2, name = "Flowing Water", damage = 22, counter = true},
+            {key = "Q", delay = 0.12, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "Q", delay = 0.12, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "Two", delay = 0.25, name = "Whirlwind Kick", damage = 28, aoe = true},
+            {key = "Q", delay = 0.15, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "Three", delay = 0.5, name = "Serious Punch", damage = 60, finisher = true},
+        }
+    },
+    ["Destruction Wave"] = {
+        difficulty = "Expert",
+        description = "Environmental destruction combo",
+        cooldown = 6,
+        moves = {
+            {key = "Q", delay = 0.12, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "Q", delay = 0.12, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "T", delay = 0.6, name = "Table Flip", damage = 40, environmental = true},
+            {key = "Two", delay = 0.35, name = "Uppercut", damage = 20, launcher = true},
+            {key = "Four", delay = 0.5, name = "Ultimate Finisher", damage = 55, finisher = true},
+        }
+    },
+    ["Counter Specialist"] = {
+        difficulty = "Medium",
+        description = "Counter-based defensive combo",
+        cooldown = 3,
+        moves = {
+            {key = "Four", delay = 0.25, name = "Death Counter", damage = 50, counter = true},
+            {key = "Q", delay = 0.15, name = "Normal Punch", damage = 5, prediction = true},
+            {key = "One", delay = 0.2, name = "Follow-up Skill", damage = 22, multiHit = true},
+            {key = "E", delay = 0.35, name = "Shove Finish", damage = 10, knockback = true},
+        }
+    },
+    ["Aerial Domination"] = {
+        difficulty = "Hard",
+        description = "Air combo specialist",
+        cooldown = 4,
+        moves = {
+            {key = "Two", delay = 0.3, name = "Launcher", damage = 20, launcher = true},
+            {key = "Space", delay = 0.15, name = "Jump", damage = 0, movement = true},
+            {key = "Q", delay = 0.12, name = "Air Punch", damage = 5, aerial = true},
+            {key = "Q", delay = 0.12, name = "Air Punch", damage = 5, aerial = true},
+            {key = "Three", delay = 0.4, name = "Air Finisher", damage = 35, aerial = true},
+        }
+    },
+    ["Pressure Builder"] = {
+        difficulty = "Easy",
+        description = "Constant pressure combo",
+        cooldown = 2,
+        moves = {
+            {key = "Q", delay = 0.1, name = "Jab", damage = 5, prediction = true},
+            {key = "E", delay = 0.2, name = "Shove", damage = 8, knockback = true},
+            {key = "Q", delay = 0.1, name = "Jab", damage = 5, prediction = true},
+            {key = "Q", delay = 0.1, name = "Jab", damage = 5, prediction = true},
+            {key = "One", delay = 0.25, name = "Skill Burst", damage = 22, multiHit = true},
+        }
+    },
+}
+
+-- ═══════════════════════════════════════════════════════════
+--                    GUI INITIALIZATION
+-- ═══════════════════════════════════════════════════════════
+
+local function CreateGUI()
+    local ScreenGui = Instance.new("ScreenGui")
+    ScreenGui.Name = HttpService:GenerateGUID(false)
+    ScreenGui.ResetOnSpawn = false
+    ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    ScreenGui.DisplayOrder = 999999
+    
+    -- Protected GUI injection
+    local success, gui = pcall(function()
+        if gethui then
+            return gethui()
+        elseif syn and syn.protect_gui then
+            syn.protect_gui(ScreenGui)
+            return game:GetService("CoreGui")
+        else
+            return game:GetService("CoreGui")
+        end
+    end)
+    
+    if success and gui then
+        ScreenGui.Parent = gui
+    else
+        ScreenGui.Parent = Player:WaitForChild("PlayerGui")
+    end
+    
+    -- Main Container
+    local MainFrame = Instance.new("Frame")
+    MainFrame.Name = "MainContainer"
+    MainFrame.Size = UDim2.new(0, 480, 0, 640)
+    MainFrame.Position = UDim2.new(0.5, -240, 0.5, -320)
+    MainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+    MainFrame.BorderSizePixel = 0
+    MainFrame.Active = true
+    MainFrame.Draggable = true
+    MainFrame.Parent = ScreenGui
+    
+    local MainCorner = Instance.new("UICorner")
+    MainCorner.CornerRadius = UDim.new(0, 14)
+    MainCorner.Parent = MainFrame
+    
+    local MainStroke = Instance.new("UIStroke")
+    MainStroke.Color = Color3.fromRGB(80, 80, 255)
+    MainStroke.Thickness = 2
+    MainStroke.Transparency = 0.5
+    MainStroke.Parent = MainFrame
+    
+    -- Gradient Background
+    local Gradient = Instance.new("UIGradient")
+    Gradient.Color = ColorSequence.new{
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(25, 25, 35)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(15, 15, 20))
+    }
+    Gradient.Rotation = 45
+    Gradient.Parent = MainFrame
+    
+    -- Title Bar
+    local TitleBar = Instance.new("Frame")
+    TitleBar.Name = "TitleBar"
+    TitleBar.Size = UDim2.new(1, 0, 0, 60)
+    TitleBar.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+    TitleBar.BorderSizePixel = 0
+    TitleBar.Parent = MainFrame
+    
+    local TitleCorner = Instance.new("UICorner")
+    TitleCorner.CornerRadius = UDim.new(0, 14)
+    TitleCorner.Parent = TitleBar
+    
+    local TitleGradient = Instance.new("UIGradient")
+    TitleGradient.Color = ColorSequence.new{
+        ColorSequenceKeypoint.new(0, Color3.fromRGB(60, 60, 200)),
+        ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 60, 200))
+    }
+    TitleGradient.Rotation = 90
+    TitleGradient.Parent = TitleBar
+    
+    local Title = Instance.new("TextLabel")
+    Title.Size = UDim2.new(1, -120, 1, 0)
+    Title.Position = UDim2.new(0, 15, 0, 0)
+    Title.BackgroundTransparency = 1
+    Title.Text = "⚡ ADVANCED COMBAT SYSTEM"
+    Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+    Title.TextSize = 20
+    Title.Font = Enum.Font.GothamBold
+    Title.TextXAlignment = Enum.TextXAlignment.Left
+    Title.Parent = TitleBar
+    
+    local Version = Instance.new("TextLabel")
+    Version.Size = UDim2.new(0, 100, 1, 0)
+    Version.Position = UDim2.new(1, -115, 0, 0)
+    Version.BackgroundTransparency = 1
+    Version.Text = "v2.5.1"
+    Version.TextColor3 = Color3.fromRGB(150, 150, 255)
+    Version.TextSize = 12
+    Version.Font = Enum.Font.GothamMedium
+    Version.Parent = TitleBar
+    
+    -- Close Button
+    local CloseButton = Instance.new("TextButton")
+    CloseButton.Size = UDim2.new(0, 45, 0, 45)
+    CloseButton.Position = UDim2.new(1, -52, 0, 7)
+    CloseButton.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
+    CloseButton.BorderSizePixel = 0
+    CloseButton.Text = "✕"
+    CloseButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    CloseButton.TextSize = 24
+    CloseButton.Font = Enum.Font.GothamBold
+    CloseButton.Parent = MainFrame
+    
+    local CloseCorner = Instance.new("UICorner")
+    CloseCorner.CornerRadius = UDim.new(0, 12)
+    CloseCorner.Parent = CloseButton
+    
+    CloseButton.MouseButton1Click:Connect(function()
+        SystemState.Active = false
+        local Tween = TweenService:Create(MainFrame, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
+            Size = UDim2.new(0, 0, 0, 0),
+            Position = UDim2.new(0.5, 0, 0.5, 0)
+        })
+        Tween:Play()
+        Tween.Completed:Wait()
+        ScreenGui:Destroy()
+    end)
+    
+    CloseButton.MouseEnter:Connect(function()
+        TweenService:Create(CloseButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(255, 70, 70)}):Play()
+    end)
+    
+    CloseButton.MouseLeave:Connect(function()
+        TweenService:Create(CloseButton, TweenInfo.new(0.2), {BackgroundColor3 = Color3.fromRGB(200, 50, 50)}):Play()
+    end)
+    
+    -- Status Display
+    local StatusFrame = Instance.new("Frame")
+    StatusFrame.Size = UDim2.new(1, -20, 0, 80)
+    StatusFrame.Position = UDim2.new(0, 10, 0, 70)
+    StatusFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+    StatusFrame.BorderSizePixel = 0
+    StatusFrame.Parent = MainFrame
+    
+    local StatusCorner = Instance.new("UICorner")
+    StatusCorner.CornerRadius = UDim.new(0, 10)
+    StatusCorner.Parent = StatusFrame
+    
+    local StatusStroke = Instance.new("UIStroke")
+    StatusStroke.Color = Color3.fromRGB(60, 60, 80)
+    StatusStroke.Thickness = 1
+    StatusStroke.Transparency = 0.7
+    StatusStroke.Parent = StatusFrame
+    
+    local StatusLabel = Instance.new("TextLabel")
+    StatusLabel.Name = "StatusLabel"
+    StatusLabel.Size = UDim2.new(1, -20, 0, 25)
+    StatusLabel.Position = UDim2.new(0, 10, 0, 8)
+    StatusLabel.BackgroundTransparency = 1
+    StatusLabel.Text = "🟢 SYSTEM READY | Awaiting Input"
+    StatusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+    StatusLabel.TextSize = 14
+    StatusLabel.Font = Enum.Font.GothamBold
+    StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    StatusLabel.Parent = StatusFrame
+    
+    local StatsLabel = Instance.new("TextLabel")
+    StatsLabel.Name = "StatsLabel"
+    StatsLabel.Size = UDim2.new(1, -20, 0, 20)
+    StatsLabel.Position = UDim2.new(0, 10, 0, 35)
+    StatsLabel.BackgroundTransparency = 1
+    StatsLabel.Text = "Combos: 0 | Hits: 0 | Miss: 0 | FPS: 60 | Ping: 0ms"
+    StatsLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+    StatsLabel.TextSize = 11
+    StatsLabel.Font = Enum.Font.Gotham
+    StatsLabel.TextXAlignment = Enum.TextXAlignment.Left
+    StatsLabel.Parent = StatusFrame
+    
+    local KeybindLabel = Instance.new("TextLabel")
+    KeybindLabel.Size = UDim2.new(1, -20, 0, 18)
+    KeybindLabel.Position = UDim2.new(0, 10, 0, 57)
+    KeybindLabel.BackgroundTransparency = 1
+    KeybindLabel.Text = "⌨️ Keybinds: [INSERT] Start | [DELETE] Stop | [END] Pause"
+    KeybindLabel.TextColor3 = Color3.fromRGB(150, 150, 180)
+    KeybindLabel.TextSize = 10
+    KeybindLabel.Font = Enum.Font.GothamMedium
+    KeybindLabel.TextXAlignment = Enum.TextXAlignment.Left
+    KeybindLabel.Parent = StatusFrame
+    
+    -- Combo Selection ScrollFrame
+    local ComboScrollFrame = Instance.new("ScrollingFrame")
+    ComboScrollFrame.Name = "ComboScroll"
+    ComboScrollFrame.Size = UDim2.new(1, -20, 0, 320)
+    ComboScrollFrame.Position = UDim2.new(0, 10, 0, 160)
+    ComboScrollFrame.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+    ComboScrollFrame.BorderSizePixel = 0
+    ComboScrollFrame.ScrollBarThickness = 8
+    ComboScrollFrame.ScrollBarImageColor3 = Color3.fromRGB(80, 80, 255)
+    ComboScrollFrame.Parent = MainFrame
+    
+    local ComboCorner = Instance.new("UICorner")
+    ComboCorner.CornerRadius = UDim.new(0, 10)
+    ComboCorner.Parent = ComboScrollFrame
+    
+    local ComboStroke = Instance.new("UIStroke")
+    ComboStroke.Color = Color3.fromRGB(60, 60, 80)
+    ComboStroke.Thickness = 1
+    ComboStroke.Transparency = 0.7
+    ComboStroke.Parent = ComboScrollFrame
+    
+    local ComboLayout = Instance.new("UIListLayout")
+    ComboLayout.Padding = UDim.new(0, 8)
+    ComboLayout.HorizontalAlignment = Enum.HorizontalAlignment.Center
+    ComboLayout.Parent = ComboScrollFrame
+    
+    local ComboPadding = Instance.new("UIPadding")
+    ComboPadding.PaddingTop = UDim.new(0, 10)
+    ComboPadding.PaddingBottom = UDim.new(0, 10)
+    ComboPadding.PaddingLeft = UDim.new(0, 5)
+    ComboPadding.PaddingRight = UDim.new(0, 5)
+    ComboPadding.Parent = ComboScrollFrame
+    
+    -- Function to create combo buttons
+    local function CreateComboButton(comboName, comboData)
+        local Button = Instance.new("TextButton")
+        Button.Name = comboName
+        Button.Size = UDim2.new(1, -10, 0, 90)
+        Button.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+        Button.BorderSizePixel = 0
+        Button.AutoButtonColor = false
+        Button.Text = ""
+        Button.Parent = ComboScrollFrame
+        
+        local BtnCorner = Instance.new("UICorner")
+        BtnCorner.CornerRadius = UDim.new(0, 10)
+        BtnCorner.Parent = Button
+        
+        local BtnStroke = Instance.new("UIStroke")
+        BtnStroke.Color = Color3.fromRGB(70, 70, 90)
+        BtnStroke.Thickness = 1.5
+        BtnStroke.Transparency = 0.6
+        BtnStroke.Parent = Button
+        
+        local BtnGradient = Instance.new("UIGradient")
+        BtnGradient.Color = ColorSequence.new{
+            ColorSequenceKeypoint.new(0, Color3.fromRGB(40, 40, 55)),
+            ColorSequenceKeypoint.new(1, Color3.fromRGB(30, 30, 40))
+        }
+        BtnGradient.Rotation = 45
+        BtnGradient.Parent = Button
+        
+        -- Difficulty Badge
+        local DifficultyBadge = Instance.new("Frame")
+        DifficultyBadge.Size = UDim2.new(0, 70, 0, 22)
+        DifficultyBadge.Position = UDim2.new(1, -75, 0, 5)
+        DifficultyBadge.BorderSizePixel = 0
+        DifficultyBadge.Parent = Button
+        
+        local BadgeCorner = Instance.new("UICorner")
+        BadgeCorner.CornerRadius = UDim.new(0, 6)
+        BadgeCorner.Parent = DifficultyBadge
+        
+        local difficultyColors = {
+            Easy = Color3.fromRGB(100, 255, 100),
+            Medium = Color3.fromRGB(255, 200, 100),
+            Hard = Color3.fromRGB(255, 150, 100),
+            Expert = Color3.fromRGB(255, 100, 100)
+        }
+        
+        DifficultyBadge.BackgroundColor3 = difficultyColors[comboData.difficulty] or Color3.fromRGB(150, 150, 150)
+        
+        local DifficultyText = Instance.new("TextLabel")
+        DifficultyText.Size = UDim2.new(1, 0, 1, 0)
+        DifficultyText.BackgroundTransparency = 1
+        DifficultyText.Text = comboData.difficulty
+        DifficultyText.TextColor3 = Color3.fromRGB(255, 255, 255)
+        DifficultyText.TextSize = 10
+        DifficultyText.Font = Enum.Font.GothamBold
+        DifficultyText.Parent = DifficultyBadge
+        
+        -- Combo Name
+        local NameLabel = Instance.new("TextLabel")
+        NameLabel.Size = UDim2.new(1, -160, 0, 28)
+        NameLabel.Position = UDim2.new(0, 12, 0, 5)
+        NameLabel.BackgroundTransparency = 1
+        NameLabel.Text = "▶ " .. comboName
+        NameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+        NameLabel.TextSize = 16
+        NameLabel.Font = Enum.Font.GothamBold
+        NameLabel.TextXAlignment = Enum.TextXAlignment.Left
+        NameLabel.Parent = Button
+        
+        -- Description
+        local DescLabel = Instance.new("TextLabel")
+        DescLabel.Size = UDim2.new(1, -20, 0, 20)
+        DescLabel.Position = UDim2.new(0, 12, 0, 32)
+        DescLabel.BackgroundTransparency = 1
+        DescLabel.Text = comboData.description
+        DescLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+        DescLabel.TextSize = 11
+        DescLabel.Font = Enum.Font.Gotham
+        DescLabel.TextXAlignment = Enum.TextXAlignment.Left
+        DescLabel.Parent = Button
+        
+        -- Combo Details
+        local moveNames = {}
+        local totalDamage = 0
+        for _, move in ipairs(comboData.moves) do
+            table.insert(moveNames, move.name)
+            totalDamage = totalDamage + (move.damage or 0)
+        end
+        
+        local DetailsLabel = Instance.new("TextLabel")
+        DetailsLabel.Size = UDim2.new(1, -20, 0, 35)
+        DetailsLabel.Position = UDim2.new(0, 12, 0, 52)
+        DetailsLabel.BackgroundTransparency = 1
+        DetailsLabel.Text = string.format("⚔️ %d Moves | 💥 %d Total DMG | ⏱️ %.1fs CD\n%s", 
+            #comboData.moves, 
+            totalDamage, 
+            comboData.cooldown,
+            table.concat(moveNames, " → ")
+        )
+        DetailsLabel.TextColor3 = Color3.fromRGB(150, 150, 170)
+        DetailsLabel.TextSize = 9
+        DetailsLabel.Font = Enum.Font.Gotham
+        DetailsLabel.TextXAlignment = Enum.TextXAlignment.Left
+        DetailsLabel.TextWrapped = true
+        DetailsLabel.TextYAlignment = Enum.TextYAlignment.Top
+        DetailsLabel.Parent = Button
+        
+        -- Button Functionality
+        Button.MouseButton1Click:Connect(function()
+            SystemState.CurrentCombo = comboData
+            StatusLabel.Text = "✅ SELECTED: " .. comboName
+            StatusLabel.TextColor3 = Color3.fromRGB(100, 255, 100)
+            
+            -- Visual feedback for all buttons
+            for _, child in ipairs(ComboScrollFrame:GetChildren()) do
+                if child:IsA("TextButton") then
+                    local childStroke = child:FindFirstChildOfClass("UIStroke")
+                    if childStroke then
+                        TweenService:Create(childStroke, TweenInfo.new(0.3), {
+                            Color = Color3.fromRGB(70, 70, 90),
+                            Thickness = 1.5
+                        }):Play()
+                    end
+                    TweenService:Create(child, TweenInfo.new(0.3), {
+                        BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+                    }):Play()
+                end
+            end
+            
+            -- Highlight selected
+            TweenService:Create(Button, TweenInfo.new(0.3), {
+                BackgroundColor3 = Color3.fromRGB(60, 100, 255)
+            }):Play()
+            TweenService:Create(BtnStroke, TweenInfo.new(0.3), {
+                Color = Color3.fromRGB(100, 150, 255),
+                Thickness = 2.5
+            }):Play()
+        end)
+        
+        Button.MouseEnter:Connect(function()
+            if SystemState.CurrentCombo ~= comboData then
+                TweenService:Create(Button, TweenInfo.new(0.2), {
+                    BackgroundColor3 = Color3.fromRGB(45, 45, 60)
+                }):Play()
+                TweenService:Create(BtnStroke, TweenInfo.new(0.2), {
+                    Color = Color3.fromRGB(100, 100, 130),
+                    Thickness = 2
+                }):Play()
+            end
+        end)
+        
+        Button.MouseLeave:Connect(function()
+            if SystemState.CurrentCombo ~= comboData then
+                TweenService:Create(Button, TweenInfo.new(0.2), {
+                    BackgroundColor3 = Color3.fromRGB(35, 35, 45)
+                }):Play()
+                TweenService:Create(BtnStroke, TweenInfo.new(0.2), {
+                    Color = Color3.fromRGB(70, 70, 90),
+                    Thickness = 1.5
+                }):Play()
+            end
+        end)
+    end
+    
+    -- Create all combo buttons
+    for comboName, comboData in pairs(ComboDatabase) do
+        CreateComboButton(comboName, comboData)
+    end
+    
+    -- Control Panel
+    local ControlPanel = Instance.new("Frame")
+    ControlPanel.Size = UDim2.new(1, -20, 0, 145)
+    ControlPanel.Position = UDim2.new(0, 10, 1, -155)
+    ControlPanel.BackgroundColor3 = Color3.fromRGB(25, 25, 32)
+    ControlPanel.BorderSizePixel = 0
+    ControlPanel.Parent = MainFrame
+    
+    local ControlCorner = Instance.new("UICorner")
+    ControlCorner.CornerRadius = UDim.new(0, 10)
+    ControlCorner.Parent = ControlPanel
+    
+    local ControlStroke = Instance.new("UIStroke")
+    ControlStroke.Color = Color3.fromRGB(60, 60, 80)
+    ControlStroke.Thickness = 1
+    ControlStroke.Transparency = 0.7
+    ControlStroke.Parent = ControlPanel
+    
+    -- Control buttons layout
+    local ButtonContainer = Instance.new("Frame")
+    ButtonContainer.Size = UDim2.new(1, -16, 1, -16)
+    ButtonContainer.Position = UDim2.new(0, 8, 0, 8)
+    ButtonContainer.BackgroundTransparency = 1
+    ButtonContainer.Parent = ControlPanel
+    
+    local ButtonLayout = Instance.new("UIGridLayout")
+    ButtonLayout.C
